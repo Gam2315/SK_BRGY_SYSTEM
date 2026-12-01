@@ -117,6 +117,22 @@ export type ConcernReport = {
   submitted_at: string;
 };
 
+export type BorrowingItem = {
+  id: string;
+  user_id: string;
+  borrower_email: string | null;
+  item_name: string;
+  purpose: string | null;
+  borrowed_on: string;
+  expected_return_on: string;
+  evidence_path: string;
+  return_evidence_path: string | null;
+  return_submitted_at: string | null;
+  return_verified_at: string | null;
+  return_verified_by: string | null;
+  submitted_at: string;
+};
+
 export type CommunityPost = {
   id: string;
   kind: "activity" | "project";
@@ -272,6 +288,35 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      borrowing_items: {
+        Row: BorrowingItem;
+        Insert: Omit<
+          BorrowingItem,
+          | "id"
+          | "submitted_at"
+          | "return_evidence_path"
+          | "return_submitted_at"
+          | "return_verified_at"
+          | "return_verified_by"
+        > & {
+          id?: string;
+          submitted_at?: string;
+          return_evidence_path?: string | null;
+          return_submitted_at?: string | null;
+          return_verified_at?: string | null;
+          return_verified_by?: string | null;
+        };
+        Update: Partial<
+          Pick<
+            BorrowingItem,
+            | "return_evidence_path"
+            | "return_submitted_at"
+            | "return_verified_at"
+            | "return_verified_by"
+          >
+        >;
+        Relationships: [];
+      };
       announcement_subscribers: {
         Row: {
           user_id: string;
@@ -308,6 +353,10 @@ export type Database = {
         }[];
       };
       is_portal_admin: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
+      has_overdue_borrowing_item: {
         Args: Record<string, never>;
         Returns: boolean;
       };

@@ -12,7 +12,10 @@ import AdminApplicationReviewControls from "@/components/admin-application-revie
 import AdminEducationClaimScanner from "@/components/admin-education-claim-scanner";
 import AdminEducationArchiveManager from "@/components/admin-education-archive-manager";
 import AdminEducationApplicationSettings from "@/components/admin-education-application-settings";
+import AdminBorrowingReturnReview from "@/components/admin-borrowing-return-review";
+import BorrowingEvidencePhoto from "@/components/borrowing-evidence-photo";
 import ResidentApplicationForms from "@/components/resident-application-forms";
+import ResidentBorrowing from "@/components/resident-borrowing";
 import ResidentAnnouncementSubscription from "@/components/resident-announcement-subscription";
 import type {
   Announcement,
@@ -20,11 +23,13 @@ import type {
   BarangayOfficial,
   CommunityPostWithImages,
   ApplicationDocumentLink,
+  BorrowingItem,
   ConcernReport,
   EducationAssistanceArchiveBatch,
   EducationalAssistanceApplication,
   JobseekerApplication,
 } from "@/lib/supabase/database.types";
+import { getManilaCalendarDate, isBorrowingItemOverdue } from "@/lib/borrowing-items";
 
 type EducationApplicationWithDocuments = EducationalAssistanceApplication & {
   documents: ApplicationDocumentLink[];
@@ -45,11 +50,13 @@ export type AdminDashboardSection =
   | "jobseeker-applicants"
   | "activity-logs"
   | "officials"
-  | "concern-reports";
+  | "concern-reports"
+  | "borrowing-items";
 
 type PortalDashboardProps = {
   email: string;
   adminPage?: AdminDashboardSection;
+  residentPage?: "overview" | "borrowing";
   educationApplications?: EducationApplicationWithDocuments[];
   educationApplicationsError?: string;
   educationApplicationsOpen?: boolean;
@@ -62,6 +69,14 @@ type PortalDashboardProps = {
   residentEducationApplicationsError?: string;
   residentJobseekerApplications?: JobseekerApplication[];
   residentJobseekerApplicationsError?: string;
+  residentBorrowingItems?: (BorrowingItem & {
+    evidence_url: string | null;
+    return_evidence_url: string | null;
+    return_evidence_error: string | null;
+  })[];
+  residentBorrowingItemsError?: string;
+  residentHasOverdueBorrowingItem?: boolean;
+  residentBorrowingToday?: string;
   announcements?: Announcement[];
   announcementsError?: string;
   communityPosts?: CommunityPostWithImages[];
@@ -72,6 +87,12 @@ type PortalDashboardProps = {
   activityLogsError?: string;
   concernReports?: (ConcernReport & { image_url: string | null })[];
   concernReportsError?: string;
+  adminBorrowingItems?: (BorrowingItem & {
+    evidence_url: string | null;
+    return_evidence_url: string | null;
+    return_evidence_error: string | null;
+  })[];
+  adminBorrowingItemsError?: string;
   announcementSubscribed?: boolean;
   announcementSubscriptionError?: string;
   role: "admin" | "resident";
@@ -94,6 +115,7 @@ const residentNavigationSections = [
 export default function PortalDashboard({
   email,
   adminPage = "overview",
+  residentPage = "overview",
   educationApplications = [],
   educationApplicationsError,
   educationApplicationsOpen = false,
@@ -106,6 +128,10 @@ export default function PortalDashboard({
   residentEducationApplicationsError,
   residentJobseekerApplications = [],
   residentJobseekerApplicationsError,
+  residentBorrowingItems = [],
+  residentBorrowingItemsError,
+  residentHasOverdueBorrowingItem = false,
+  residentBorrowingToday,
   announcements = [],
   announcementsError,
   communityPosts = [],
@@ -116,6 +142,8 @@ export default function PortalDashboard({
   activityLogsError,
   concernReports = [],
   concernReportsError,
+  adminBorrowingItems = [],
+  adminBorrowingItemsError,
   announcementSubscribed = false,
   announcementSubscriptionError,
   role,
@@ -130,7 +158,11 @@ export default function PortalDashboard({
   >(null);
   const documentPreviewRef = useRef<HTMLDialogElement>(null);
   const selectedSection =
-    isAdmin && adminPage !== "overview" ? adminPage : activeSection;
+    isAdmin && adminPage !== "overview"
+      ? adminPage
+      : role === "resident" && residentPage === "borrowing"
+        ? "borrowing"
+        : activeSection;
   const navigationSections = isAdmin
     ? adminNavigationSections
     : residentNavigationSections;
@@ -194,6 +226,8 @@ export default function PortalDashboard({
               ? "Manage Barangay Officials"
               : adminPage === "concern-reports"
                 ? "Concern reports"
+              : adminPage === "borrowing-items"
+                ? "Borrowed items"
             : "Admin dashboard";
 
   return (
@@ -221,15 +255,7 @@ export default function PortalDashboard({
             >
               <span aria-hidden="true">▦</span> Overview
             </Link>
-          ) : (
-            <a
-              className={`dashboard-nav-link${selectedSection === "overview" ? " active" : ""}`}
-              href="#overview"
-              onClick={() => setActiveSection("overview")}
-            >
-              <span aria-hidden="true">▦</span> Overview
-            </a>
-          )}
+          ) : null}
           {isAdmin ? (
             <>
               <Link
@@ -266,6 +292,12 @@ export default function PortalDashboard({
                 <span aria-hidden="true">!</span> Concern reports
               </Link>
               <Link
+                className={`dashboard-nav-link${selectedSection === "borrowing-items" ? " active" : ""}`}
+                href="/admin/borrowing-items"
+              >
+                <span aria-hidden="true">↗</span> Borrowed items
+              </Link>
+              <Link
                 className={`dashboard-nav-link${selectedSection === "education-applicants" ? " active" : ""}`}
                 href="/admin/education-applicants"
               >
@@ -299,34 +331,46 @@ export default function PortalDashboard({
             </>
           ) : (
             <>
-              <a
-                className={`dashboard-nav-link${activeSection === "services" ? " active" : ""}`}
-                href="#services"
+              <Link
+                className={`dashboard-nav-link${selectedSection === "overview" ? " active" : ""}`}
+                href="/dashboard#overview"
+              >
+                <span aria-hidden="true">▦</span> Overview
+              </Link>
+              <Link
+                className={`dashboard-nav-link${selectedSection === "services" ? " active" : ""}`}
+                href="/dashboard#services"
                 onClick={() => setActiveSection("services")}
               >
                 <span aria-hidden="true">◇</span> Browse services
-              </a>
-              <a
-                className={`dashboard-nav-link${activeSection === "announcements" ? " active" : ""}`}
-                href="#announcements"
+              </Link>
+              <Link
+                className={`dashboard-nav-link${selectedSection === "announcements" ? " active" : ""}`}
+                href="/dashboard#announcements"
                 onClick={() => setActiveSection("announcements")}
               >
                 <span aria-hidden="true">◉</span> Announcements
-              </a>
-              <a
-                className={`dashboard-nav-link${activeSection === "requests" ? " active" : ""}`}
-                href="#requests"
+              </Link>
+              <Link
+                className={`dashboard-nav-link${selectedSection === "requests" ? " active" : ""}`}
+                href="/dashboard#requests"
                 onClick={() => setActiveSection("requests")}
               >
                 <span aria-hidden="true">▤</span> Applications
-              </a>
-              <a
-                className={`dashboard-nav-link${activeSection === "account" ? " active" : ""}`}
-                href="#account"
+              </Link>
+              <Link
+                className={`dashboard-nav-link${selectedSection === "borrowing" ? " active" : ""}`}
+                href="/dashboard/borrowing"
+              >
+                <span aria-hidden="true">↗</span> Borrowing items
+              </Link>
+              <Link
+                className={`dashboard-nav-link${selectedSection === "account" ? " active" : ""}`}
+                href="/dashboard#account"
                 onClick={() => setActiveSection("account")}
               >
                 <span aria-hidden="true">◎</span> Account
-              </a>
+              </Link>
             </>
           )}
         </nav>
@@ -351,7 +395,13 @@ export default function PortalDashboard({
           <div className="dashboard-breadcrumb">
             <span>Barangay Portal</span>
             <span aria-hidden="true">/</span>
-            <strong>{isAdmin ? adminPageTitle : "My dashboard"}</strong>
+            <strong>
+              {isAdmin
+                ? adminPageTitle
+                : residentPage === "borrowing"
+                  ? "Borrowing items"
+                  : "My dashboard"}
+            </strong>
           </div>
           <div className="dashboard-user">
             <span className="dashboard-avatar" aria-hidden="true">
@@ -375,13 +425,21 @@ export default function PortalDashboard({
               <span className="section-kicker">
                 {isAdmin ? "BARANGAY CENTRO NORTE" : "RESIDENT PORTAL"}
               </span>
-              <h1>{isAdmin ? adminPageTitle : "Welcome to your portal"}</h1>
+              <h1>
+                {isAdmin
+                  ? adminPageTitle
+                  : residentPage === "borrowing"
+                    ? "Borrowing items"
+                    : "Welcome to your portal"}
+              </h1>
               <p>
                 {isAdmin
                   ? adminPage === "overview"
                     ? "Your administration workspace for the community portal."
                     : `Review and manage ${adminPageTitle.toLowerCase()}.`
-                  : "Find services and stay connected with your barangay."}
+                  : residentPage === "borrowing"
+                    ? "Record barangay items you borrow and keep your handover photo evidence in one place."
+                    : "Find services and stay connected with your barangay."}
               </p>
             </div>
             <span className="dashboard-date">
@@ -420,10 +478,19 @@ export default function PortalDashboard({
                 activityLogsError={activityLogsError}
                 concernReports={concernReports}
                 concernReportsError={concernReportsError}
+                adminBorrowingItems={adminBorrowingItems}
+                adminBorrowingItemsError={adminBorrowingItemsError}
                 page={adminPage}
                 onPreviewDocument={setSelectedDocument}
               />
             )
+          ) : residentPage === "borrowing" ? (
+            <ResidentBorrowing
+              records={residentBorrowingItems}
+              error={residentBorrowingItemsError}
+              hasOverdueItem={residentHasOverdueBorrowingItem}
+              today={residentBorrowingToday ?? ""}
+            />
           ) : (
             <ResidentOverview
               email={email}
@@ -442,27 +509,31 @@ export default function PortalDashboard({
             />
           )}
 
-          <section className="dashboard-account-panel" id="account">
-            <div className="dashboard-panel-heading">
-              <div>
-                <span className="section-kicker">YOUR ACCOUNT</span>
-                <h2>Account details</h2>
+          {(isAdmin || residentPage === "overview") && (
+            <section className="dashboard-account-panel" id="account">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <span className="section-kicker">YOUR ACCOUNT</span>
+                  <h2>Account details</h2>
+                </div>
+                <span className="account-status">
+                  <i /> Active account
+                </span>
               </div>
-              <span className="account-status">
-                <i /> Active account
-              </span>
-            </div>
-            <div className="account-details">
-              <div>
-                <span>Signed in as</span>
-                <strong>{email}</strong>
+              <div className="account-details">
+                <div>
+                  <span>Signed in as</span>
+                  <strong>{email}</strong>
+                </div>
+                <div>
+                  <span>Account type</span>
+                  <strong>
+                    {isAdmin ? "Portal administrator" : "Resident"}
+                  </strong>
+                </div>
               </div>
-              <div>
-                <span>Account type</span>
-                <strong>{isAdmin ? "Portal administrator" : "Resident"}</strong>
-              </div>
-            </div>
-          </section>
+            </section>
+          )}
 
           <footer className="dashboard-footer">
             © Barangay Portal <span>·</span> Serbisyong malapit sa iyo
@@ -538,6 +609,8 @@ function AdminOverview({
   activityLogsError,
   concernReports,
   concernReportsError,
+  adminBorrowingItems,
+  adminBorrowingItemsError,
   onPreviewDocument,
 }: {
   page: AdminDashboardSection;
@@ -561,6 +634,12 @@ function AdminOverview({
   activityLogsError?: string;
   concernReports: (ConcernReport & { image_url: string | null })[];
   concernReportsError?: string;
+  adminBorrowingItems: (BorrowingItem & {
+    evidence_url: string | null;
+    return_evidence_url: string | null;
+    return_evidence_error: string | null;
+  })[];
+  adminBorrowingItemsError?: string;
   onPreviewDocument: (document: ApplicationDocumentLink) => void;
 }) {
   const [selectedZone, setSelectedZone] = useState("all");
@@ -775,6 +854,164 @@ function AdminOverview({
                             timeZone: "Asia/Manila",
                           }).format(new Date(report.submitted_at))}
                         </time>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {page === "borrowing-items" && (
+        <section
+          aria-labelledby="admin-borrowing-title"
+          className="admin-activity-logs"
+          id="borrowing-items"
+        >
+          <div className="dashboard-section-title">
+            <div>
+              <span className="section-kicker">BARANGAY EQUIPMENT</span>
+              <h2 id="admin-borrowing-title">Borrowed item records</h2>
+            </div>
+            <span className="dashboard-section-note">
+              {adminBorrowingItems.length}{" "}
+              {adminBorrowingItems.length === 1 ? "record" : "records"}
+            </span>
+          </div>
+          <p className="admin-borrowing-intro">
+            Review resident-submitted borrowing records and handover photo
+            evidence. Keep these records with the barangay’s item release and
+            return documentation.
+          </p>
+          {adminBorrowingItemsError ? (
+            <div className="admin-activity-error" role="alert">
+              <strong>Borrowing records could not be loaded</strong>
+              <p>{adminBorrowingItemsError}</p>
+              <span>
+                Run <code>supabase/borrowing-items.sql</code> in the Supabase
+                SQL Editor and confirm this administrator is listed in{" "}
+                <code>public.portal_admins</code>.
+              </span>
+            </div>
+          ) : adminBorrowingItems.length === 0 ? (
+            <p className="admin-activity-empty">
+              No borrowing records have been submitted yet.
+            </p>
+          ) : (
+            <div className="admin-activity-table-scroll">
+              <table className="admin-activity-table admin-borrowing-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Resident</th>
+                    <th scope="col">Item &amp; purpose</th>
+                    <th scope="col">Borrowed</th>
+                    <th scope="col">Expected return</th>
+                    <th scope="col">Evidence</th>
+                    <th scope="col">Return evidence</th>
+                    <th scope="col">Return status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminBorrowingItems.map((record) => (
+                    <tr key={record.id}>
+                      <td>
+                        <strong>{record.borrower_email || "Resident"}</strong>
+                        <span>Account ID: {record.user_id}</span>
+                      </td>
+                      <td className="admin-borrowing-item-description">
+                        <strong>{record.item_name}</strong>
+                        {record.purpose && <span>{record.purpose}</span>}
+                      </td>
+                      <td>
+                        <time dateTime={record.borrowed_on}>
+                          {new Intl.DateTimeFormat("en-PH", {
+                            dateStyle: "medium",
+                            timeZone: "UTC",
+                          }).format(new Date(`${record.borrowed_on}T00:00:00Z`))}
+                        </time>
+                      </td>
+                      <td>
+                        <time dateTime={record.expected_return_on}>
+                          {new Intl.DateTimeFormat("en-PH", {
+                            dateStyle: "medium",
+                            timeZone: "UTC",
+                          }).format(
+                            new Date(`${record.expected_return_on}T00:00:00Z`),
+                          )}
+                        </time>
+                      </td>
+                      <td>
+                        {record.evidence_url ? (
+                          <BorrowingEvidencePhoto
+                            alt={`Borrowing evidence for ${record.item_name}`}
+                            label="photo evidence"
+                            src={record.evidence_url}
+                          />
+                        ) : (
+                          <span>Photo unavailable</span>
+                        )}
+                        <small className="admin-borrowing-submitted">
+                          Submitted{" "}
+                          {new Intl.DateTimeFormat("en-PH", {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                            timeZone: "Asia/Manila",
+                          }).format(new Date(record.submitted_at))}
+                        </small>
+                      </td>
+                      <td>
+                        {record.return_evidence_url ? (
+                          <BorrowingEvidencePhoto
+                            alt={`Return evidence for ${record.item_name}`}
+                            label="return photo"
+                            src={record.return_evidence_url}
+                          />
+                        ) : record.return_evidence_path ? (
+                          <span>Photo unavailable</span>
+                        ) : (
+                          <span>Not submitted</span>
+                        )}
+                        {record.return_submitted_at && (
+                          <small className="admin-borrowing-submitted">
+                            Submitted{" "}
+                            {new Intl.DateTimeFormat("en-PH", {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                              timeZone: "Asia/Manila",
+                            }).format(new Date(record.return_submitted_at))}
+                          </small>
+                        )}
+                      </td>
+                      <td className="admin-borrowing-return-status">
+                        {record.return_verified_at ? (
+                          <>
+                            <strong className="returned">Returned · verified</strong>
+                            <small>
+                              {new Intl.DateTimeFormat("en-PH", {
+                                dateStyle: "medium",
+                                timeStyle: "short",
+                                timeZone: "Asia/Manila",
+                              }).format(new Date(record.return_verified_at))}
+                            </small>
+                          </>
+                        ) : record.return_evidence_path ? (
+                          <>
+                            <strong className="pending">
+                              Return verification pending
+                            </strong>
+                            <AdminBorrowingReturnReview itemId={record.id} />
+                          </>
+                        ) : isBorrowingItemOverdue(
+                            record.expected_return_on,
+                            record.return_verified_at,
+                          getManilaCalendarDate(),
+                          ) ? (
+                          <strong className="overdue">Overdue</strong>
+                        ) : (
+                          <span>Borrowed</span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1622,6 +1859,18 @@ function ResidentOverview({
           <span>
             <strong>Contact the barangay</strong>
             <small>Get help from your local office</small>
+          </span>
+          <span className="resident-service-arrow" aria-hidden="true">
+            →
+          </span>
+        </Link>
+        <Link className="resident-service-card" href="/dashboard/borrowing">
+          <span className="resident-service-icon gold" aria-hidden="true">
+            ↗
+          </span>
+          <span>
+            <strong>Borrowing items</strong>
+            <small>Record an item and attach handover photo evidence</small>
           </span>
           <span className="resident-service-arrow" aria-hidden="true">
             →

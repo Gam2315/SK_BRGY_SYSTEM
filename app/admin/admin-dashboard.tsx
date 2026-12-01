@@ -129,6 +129,82 @@ async function AdminDashboard({ page }: { page: AdminDashboardSection }) {
     );
   }
 
+  if (page === "borrowing-items") {
+    const { data: borrowingItems, error: borrowingItemsError } = await supabase
+      .from("borrowing_items")
+      .select(
+        "id, user_id, borrower_email, item_name, purpose, borrowed_on, expected_return_on, evidence_path, return_evidence_path, return_submitted_at, return_verified_at, return_verified_by, submitted_at",
+      )
+      .order("submitted_at", { ascending: false })
+      .limit(200);
+
+    const borrowingItemsWithEvidence = await Promise.all(
+      (borrowingItems ?? []).map(async (record) => {
+        const { data, error: evidenceError } = await supabase.storage
+          .from("borrowing-item-evidence")
+          .createSignedUrl(record.evidence_path, 60 * 60);
+        let returnEvidenceUrl: string | null = null;
+        let returnEvidenceError: string | null = null;
+
+        if (record.return_evidence_path) {
+          const { data: returnEvidence, error } = await supabase.storage
+            .from("borrowing-item-evidence")
+            .createSignedUrl(record.return_evidence_path, 60 * 60);
+          if (error) {
+            console.error(
+              "Could not create admin borrowing return evidence link:",
+              error.message,
+            );
+            returnEvidenceError = error.message;
+          } else {
+            returnEvidenceUrl = returnEvidence.signedUrl;
+          }
+        }
+
+        if (evidenceError) {
+          console.error(
+            "Could not create admin borrowing evidence photo link:",
+            evidenceError.message,
+          );
+          return {
+            ...record,
+            evidence_url: null,
+            return_evidence_url: returnEvidenceUrl,
+            return_evidence_error: returnEvidenceError,
+          };
+        }
+
+        return {
+          ...record,
+          evidence_url: data.signedUrl,
+          return_evidence_url: returnEvidenceUrl,
+          return_evidence_error: returnEvidenceError,
+        };
+      }),
+    );
+    const evidenceLinkError = borrowingItemsWithEvidence.some(
+      (record) =>
+        !record.evidence_url ||
+        (record.return_evidence_path && !record.return_evidence_url),
+    )
+      ? "Some borrowing or return evidence photos could not be opened. Check the private borrowing photo bucket setup."
+      : undefined;
+
+    return (
+      <PortalDashboard
+        email={email}
+        role="admin"
+        adminPage={page}
+        adminBorrowingItems={borrowingItemsWithEvidence}
+        adminBorrowingItemsError={
+          [borrowingItemsError?.message, evidenceLinkError]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+      />
+    );
+  }
+
   const [
     { data: applications, error: applicationsError },
     { data: jobseekerApplications, error: jobseekerApplicationsError },

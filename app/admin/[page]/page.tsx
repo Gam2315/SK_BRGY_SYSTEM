@@ -11,6 +11,7 @@ const adminPages = [
   "activity-logs",
   "officials",
   "concern-reports",
+  "borrowing-items",
 ] as const;
 
 export default function Page({

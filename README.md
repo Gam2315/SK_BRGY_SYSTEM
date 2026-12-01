@@ -199,3 +199,24 @@ Reports and attached pictures are available only to accounts listed in
 `public.portal_admins`, and administrators can review them at
 `/admin/concern-reports`. Rerun the script after updates to apply schema,
 storage bucket, and policy changes.
+
+To let signed-in residents record items borrowed from the barangay, run
+`supabase/borrowing-items.sql` in the Supabase SQL Editor. The script creates
+the borrowing records table and a private photo bucket with resident-owned
+access policies; it uses the `public.is_portal_admin()` helper created by
+`supabase/educational-assistance.sql`. Residents can record the item, purpose,
+borrowed and expected return dates, and a required JPG, PNG, or WebP handover
+photo (up to 5 MB) from their dashboard. On mobile devices, the photo control
+can open the rear camera. Residents see their own records, while portal
+administrators can read all records and evidence photos.
+
+Residents can open the dedicated borrowing page at `/dashboard/borrowing`.
+Administrators can review resident email, item details, borrowed and expected
+return dates, submission time, and private photo evidence at
+`/admin/borrowing-items`. The latest 200 records are shown. If a resident
+misses an expected return date, the database blocks new borrowing requests
+until the resident uploads a return photo and an administrator verifies the
+item's return. Return submissions and admin verification are kept in the
+borrowing record, and admin verification is written to the activity log. Rerun
+the latest `supabase/borrowing-items.sql` to enable this workflow on existing
+deployments.
